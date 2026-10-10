@@ -13,7 +13,6 @@ what still needs a decision, a credential or business input. Details live in the
 | 4 | **Payments.** A Stripe test key, if card payments should be tested. | The only provider is Medusa's manual one, so every order is a test order that takes no payment | [storefront.md § Mocked](storefront.md#mocked-incomplete-or-undecided) |
 | 5 | **Policies and business facts.** Who we are, print partner, paper and inks, production and delivery times, contact details, returns and withdrawal, privacy, terms of sale, four FAQ answers. | Every such block reads "To be written — needs business input" | `InfoTbw` on the info pages |
 | 6 | **Photography.** No product photos exist; the product page shows the live render in a drawn frame mockup. | Nothing to show of the physical print | Product page |
-| 7 | **Figma image uploads.** Allow `mcp.figma.com` in this environment's network access (Project settings, Cloud environment). | Figma's upload tool posts to that host, which the network policy denies, so images can only be sent inline as base64, which is slow and costly. 25 of the 54 posters therefore have no art in Figma yet, and 12 more show their earlier 4:5 image cropped to 3:4 (see Phase 4) | This file, Phase 4 |
 
 ## Phase 1: audit
 
@@ -39,7 +38,7 @@ File: <https://www.figma.com/design/WJaAvH0aRGvb46Z87FKV1A>
 | Page | Holds |
 |---|---|
 | `17:3` 00 — Cover | Cover frame `47:2` and the page index |
-| `17:4` 01 — Foundations | Variables "SP / Tokens v1" (61, mirrors [tokens.json](tokens.json)) and "SP / Content samples"; 17 text styles; grid styles; poster art: sections `26:2` and `57:5279` "Poster art · 3:4" (29 `Art/<id>` components) |
+| `17:4` 01 — Foundations | Variables "SP / Tokens v1" (61, mirrors [tokens.json](tokens.json)) and "SP / Content samples"; 17 text styles; grid styles; poster art: sections `26:2` and `57:5279` "Poster art · 3:4" (54 `Art/<id>` components) |
 | `17:5` 02 — Components | Sections Icons, Actions, Inputs, Selection & configurator, Navigation, Feedback & states, Commerce (28 component sets) |
 | `17:6` 10 — Pages · Desktop | Sections Browse `50:61`, Account & info `50:327`, Cart & checkout `50:385` |
 | `17:7` 11 — Pages · Mobile | Sections Browse `53:1146`, Cart, checkout & account `51:315` |
@@ -47,18 +46,9 @@ File: <https://www.figma.com/design/WJaAvH0aRGvb46Z87FKV1A>
 | `17:9` 20 — References | The references board |
 | `0:1` 99 — Archive | Lifter, archived |
 
-**Poster art.** 29 of the 54 posters have an `Art/<id>` component, all 216 × 288 (3:4).
-
-- 17 hold the exact 3:4 storefront thumbnail: sky, eclipse, form, groovy, invert, vortexp, rhythm, mesh, stones,
-  tiles, k_marble, qblocks, folds, chrome, holo, knot, pins.
-- 12 still hold their earlier 4:5 image, cropped to fill the 3:4 frame: glass, puffy, totem, gyroid, julia, waves,
-  cells, voro, sunburst, ribbons, seigaiha, lava.
-- 25 have no component, because images can enter Figma only inline (see "What needs you" #7). 15 of them appear on
-  page frames drawn with another poster's art, marked "(stand-in art)" in the layer name: Warp Stripes, Strand
-  Bundle, Horizon, Fracture, Vega, Flow Field, Distance Field, Ringers, Truchet Fields, Penrose Star, Halftone Orb,
-  Turing Tree, Circle Packing · recut, Stepped Bands · recut, Satin Ribbon.
-
-The 3:4 JPEGs for every poster (216 × 288, the storefront thumbnails) are ready to upload once the host is allowed.
+**Poster art.** All 54 posters have an `Art/<id>` component holding the exact storefront thumbnail, 216 × 288
+(3:4): 16 in section `26:2` and 38 in section `57:5279`. Every page frame shows each poster's own art; no stand-ins
+are left. The images went in with Figma's upload tool once `mcp.figma.com` was allowed in the cloud environment.
 
 ## Phase 5: pages and states (Figma)
 
@@ -142,7 +132,6 @@ and checkout; phone home), and the 102 product cards on them rebuilt at 3:4.
 - The product card's hover, which shows the poster's second variation in the code, has no Figma state.
 - The cart drawer's empty state uses the full empty-state component; the code uses its compact form.
 - The home hero poster's scale differs slightly.
-- The Lines and Light collection tiles use stand-in art (Warp Stripes and Horizon are among the 25 missing).
 
 ## Phase 8: tests
 
