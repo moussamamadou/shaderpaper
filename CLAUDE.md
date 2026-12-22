@@ -7,8 +7,11 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 **ShaderPaper** — an e-commerce brand selling posters of generative shader art, where the
 buyer customizes the piece before ordering a physical print.
 
-Right now this is an **analysis workspace**, not an application: no app code, no build system,
-no test suite. Written analysis goes in `docs/`.
+ShaderPaper itself is still an **analysis workspace**: no shop code. Written analysis goes in `docs/`.
+
+The one application here is **Wallshader** in `wallshader/`, a standalone Astro site for making
+generative wallpapers. It has its own `README.md`; design notes and known limits are in
+`docs/wallshader.md`. Run `npm run check` and `npm run build` there before pushing.
 
 ## Status
 
