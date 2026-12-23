@@ -8,6 +8,7 @@ import { contrast, hexToRgb, luminance, mixHex, toLinear } from '../engine/color
 import { Engine } from '../engine/engine';
 import type { Palette } from '../engine/types';
 import { Cut, Edge, type Box } from './cut';
+import { counter, reel } from './reel';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s)!;
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -52,6 +53,9 @@ const phoneBox = (cx: number, y: number, h: number): Box => ({ x: cx - (h * PHON
 
 /** Where the flower's phone stands on its field of colour. */
 const stand = () => (thin() ? phoneBox(W / 2, H * 0.1, Math.min(H * 0.6, (W * 0.74) / PHONE)) : phoneBox(W * 0.73, H * 0.1, H * 0.76));
+
+/** Where the pair's phone hangs once both screens are in place. */
+const hand = () => phoneBox(thin() ? W * 0.72 : W * 0.8, thin() ? H * 0.36 : H * 0.13, thin() ? H * 0.42 : H * 0.7);
 
 const docs = new Map<string, Doc>();
 const piece = (id: string) => { let d = docs.get(id); if (!d) docs.set(id, (d = docFrom(defOf(id)))); return d; };
@@ -120,10 +124,9 @@ function scene(u: number): Scene {
     const dw = thin() ? W * 1.02 : Math.min(W * 0.62, H * 0.62 * 1.6), dh = dw / 1.6;
     // The desktop runs off the left edge; the phone hangs lower, across empty field.
     const desk: Box = thin() ? { x: -W * 0.14, y: H * 0.1, w: dw, h: dh, r: 8 } : { x: -W * 0.03, y: H * 0.13, w: dw, h: dh, r: 10 };
-    const ph = thin() ? H * 0.42 : H * 0.7, hand = phoneBox(thin() ? W * 0.72 : W * 0.8, thin() ? H * 0.36 : H * 0.13, ph);
     const field = dunes.palette[3], a: Shot = { doc: dunes, phase: dp, box: mixBox(F, desk, t) };
     if (!t) return { ...base, a, field, main: a };
-    const b: Shot = { doc: dunes, phase: dp, box: { ...hand, y: hand.y + (1 - late) * H } };
+    const b: Shot = { doc: dunes, phase: dp, box: { ...hand(), y: hand().y + (1 - late) * H } };
     return { ...base, a, b, m: 1, field, lift: t, main: late > 0.5 ? b : a, ink: t > 0.5 ? inkOn(field, dunes.palette) : undefined, top: t > 0.03 ? inkOn(field, dunes.palette) : undefined, settled: t > 0.98 };
   }
   const at = clamp((u - AT.twenty) / AT.each, 0, ROLL.length - 0.001), i = Math.floor(at);
@@ -142,10 +145,11 @@ const dpr = () => Math.min(devicePixelRatio || 1, 2);
 let now!: Scene;
 
 /** The frame being worked on by itself, and how far it has come away from the film. */
+let deskH = 0;
 const solo = { on: false, t: 0, doc: null as Doc | null, phase: 0, wide: false, from: full(), box: full(), field: '#111', preset: 0 };
 function soloBox(wide: boolean): Box {
   if (thin()) {
-    const top = 66, area = H - top - Math.max(300, $('#desk').offsetHeight + 40);
+    const top = 66, area = H - top - Math.max(300, deskH + 40);
     if (!wide) return phoneBox(W / 2, top, area);
     const w = Math.min(W - 36, area * 1.6); return { x: (W - w) / 2, y: top + (area - w / 1.6) / 2, w, h: w / 1.6, r: 8 };
   }
@@ -171,49 +175,65 @@ function paint(live: boolean) {
 
 /* ---------- Words ---------- */
 
-const beats = [...document.querySelectorAll<HTMLElement>('.beat')].map((el) => ({ el, a: +el.dataset.in!, b: +el.dataset.out! }));
-$('#mood').innerHTML = MOODS.map((m) => `<b>${m.name}</b>`).join('');
+const beats = [...document.querySelectorAll<HTMLElement>('.beat')].map((el) => ({ el, a: +el.dataset.in!, b: +el.dataset.out!, on: false, kin: [...el.querySelectorAll<HTMLElement>('.kin')] }));
+$('#mood').innerHTML = MOODS.map((m) => `<b style="color:${inkOn(m.palette[3], m.palette)}">${m.name}</b>`).join('');
 const moodEls = [...document.querySelectorAll<HTMLElement>('#mood b')];
-$('#list').innerHTML = ROLL.map((a) => `<li><button type="button" data-id="${a.id}">${a.name}</button></li>`).join('');
+$('#list').innerHTML = ROLL.map((a) => `<li><button type="button" data-id="${a.id}"><span>${a.name}</span></button></li>`).join('');
 const rows = [...document.querySelectorAll<HTMLButtonElement>('#list button')];
+
+/** What the keyboard and screen readers can reach. `inert` would say it in one word, but it repaints everything inside. */
+function reach() {
+  const can = (sel: string, on: boolean) => put(`reach ${sel}`, on, () => {
+    const el = $(sel), inside = 'a, button, [role=slider]';
+    el.setAttribute('aria-hidden', String(!on));
+    for (const c of el.matches(`${inside}, select`) ? [el] : el.querySelectorAll<HTMLElement>(inside)) c.tabIndex = on ? 0 : -1;
+  });
+  for (const sel of ['#mark', '#all', '#end', '#now']) can(sel, !solo.on);
+  can('#yours', !solo.on && frames.length > 0);
+  can('#b-index', !solo.on && body.classList.contains('index'));
+  can('#solo', solo.on);
+  can('[data-for=phone]', solo.on && !solo.wide);
+  can('[data-for=desktop]', solo.on && solo.wide);
+}
+
+const NAMES = ROLL.map((a) => a.name), rowOf = (id: string) => ROLL.findIndex((a) => a.id === id);
+const what = reel($('#what'), NAMES), title = reel($('#piece'), NAMES), when = counter($('#when'));
 
 const seen = new Map<string, unknown>();
 /** Touch the page only where something changed. */
-const put = (key: string, v: unknown, f: () => void) => { if (seen.get(key) !== v) { seen.set(key, v); f(); } };
+const put = <T>(key: string, v: T, f: (v: T) => void) => { if (seen.get(key) !== v) { seen.set(key, v); f(v); } };
+const toggle = (sel: string, cls: string, on: boolean) => put(sel + cls, on, () => document.querySelectorAll(sel).forEach((el) => el.classList.toggle(cls, on)));
+/** Every change here is a transform, an opacity or a filter: none of them lays out or repaints. */
 function words(s: Scene) {
-  for (const [i, b] of beats.entries()) put('b' + i, u >= b.a && u < b.b, () => b.el.classList.toggle('on', u >= b.a && u < b.b));
-  const m = Math.floor(mood(u) + 0.07);
-  put('mood', m, () => moodEls.forEach((el, i) => { el.classList.toggle('now', i === m); el.classList.toggle('past', i < m); }));
+  for (const [i, b] of beats.entries()) put('b' + i, u >= b.a && u < b.b, (on) => { b.el.classList.toggle('on', on); b.on = on; seen.delete('smear'); });
+  put('mood', Math.floor(mood(u) + 0.07), (m) => moodEls.forEach((el, i) => { el.classList.toggle('now', i === m); el.classList.toggle('past', i < m); }));
   const twenty = u >= AT.twenty, id = s.main.doc.art;
-  put('index', twenty, () => body.classList.toggle('index', twenty));
-  put('loose', s.settled, setInk);
+  put('index', twenty, () => { body.classList.toggle('index', twenty); reach(); });
+  put('loose', s.lift > 0 && !s.settled, (on) => body.classList.toggle('loose', on));
   put('art', id, () => {
-    const d = defOf(id);
-    $('#what').textContent = d.name; $('#piece').textContent = d.name;
-    rows.forEach((r) => (r.dataset.id === id ? r.setAttribute('aria-current', 'true') : r.removeAttribute('aria-current')));
-    if (twenty) sound.detent();
+    const i = rowOf(id);
+    what(i); title(i);
+    if (twenty) { rows.forEach((r, k) => { if ((k === i) !== r.hasAttribute('aria-current')) r.toggleAttribute('aria-current'); if (k === i) r.setAttribute('aria-current', 'true'); }); sound.detent(); }
     void readInk();
   });
-  const sec = (wrap1(s.main.phase) * defOf(id).loop).toFixed(1);
-  put('sec', sec, () => { $('#when').textContent = `${sec} s`; if (!twenty) sound.tick(); });
+  put('sec', tenths(s.main), (t) => { when(t); if (!twenty) sound.tick(); });
   put('ink', `${s.ink}${s.top}${s.field}`, () => { setInk(); void readInk(); });
-  // Letters lean into the movement and draw themselves in when it ends.
-  const wd = reduced ? 100 : Math.round(clamp(86 + Math.abs(vel) * 26, 86, 125));
-  put('wd', wd, () => root.style.setProperty('--wd', `${wd}%`));
+  // Letters smear along the movement and draw themselves in when it ends.
+  const smear = reduced ? 1 : Math.round(clamp(1 + Math.abs(vel) * 0.3, 1, 1.42) * 100) / 100;
+  put('smear', smear, () => { for (const b of beats) if (b.on) for (const k of b.kin) k.style.transform = smear === 1 ? '' : `scaleX(${smear})`; });
 }
+const tenths = (s: { doc: Doc; phase: number }) => { const n = Math.round(defOf(s.doc.art).loop * 10); return Math.floor(wrap1(s.phase) * n) % n; };
+const secondsOf = (s: { doc: Doc; phase: number }) => (tenths(s) / 10).toFixed(1);
 
-/** On the open field the ink is known. On a picture it is measured, where the words actually stand. */
-let measured = '#ffffff', measuredTop = '#ffffff', measuredList = '#ffffff';
+/** Ink is white or black. On the open field it follows the field. On a picture it is measured where the words stand. */
+let measured = false, measuredTop = false, measuredList = false;
+const isDark = (hex: string) => luminance(hex) < 0.3;
 function setInk() {
-  const s = now, st = body.style;
-  const ink = solo.on ? inkOn(solo.field, solo.doc!.palette) : s.ink ?? measured;
-  st.setProperty('--ink', ink);
-  st.setProperty('--paper', contrast(luminance(ink), 1) > 4.5 ? '#ffffff' : '#0c0a10');
-  st.setProperty('--tink', ended ? '#101010' : s.top ?? s.ink ?? measuredTop);
-  st.setProperty('--link', measuredList);
-  st.setProperty('--lhalo', measuredList === '#ffffff' ? 'rgb(0 0 0 / .55)' : 'rgb(255 255 255 / .6)');
-  body.classList.toggle('loose', s.lift > 0 && !s.settled);
-  st.setProperty('--halo', s.ink || solo.on || ended ? 'transparent' : luminance(ink) > 0.4 ? 'rgb(0 0 0 / .45)' : 'rgb(255 255 255 / .5)');
+  const s = now, top = s.top ?? s.ink;
+  toggle('#mark, #all, #count', 'dark', ended || (top ? isDark(top) : measuredTop));
+  toggle('#now, #piece', 'dark', s.ink ? isDark(s.ink) : measured);
+  toggle('#list', 'dark', measuredList);
+  if (solo.doc) toggle('#close, #desk > :not(#moods)', 'dark', isDark(inkOn(solo.field, solo.doc.palette)));
 }
 const inkFrom = (px: Uint8Array, x0: number, x1: number, y0: number, y1: number) => {
   const v: number[] = [];
@@ -228,39 +248,63 @@ const inkFrom = (px: Uint8Array, x0: number, x1: number, y0: number, y1: number)
 };
 let reads = 0;
 async function readInk() {
-  if (now.ink || solo.on) return setInk();
+  if (now.ink || solo.on) return;
   const n = ++reads, { doc, phase } = now.main;
   const px = await engine.sample(lookOf(doc, W / H), phase, W, H, [0.2, 0.2, 0]);
   if (n !== reads) return;
-  measured = inkFrom(px, 0, 0.6, thin() ? 0.7 : 0.66, 0.97) ? '#ffffff' : '#0c0a10';
-  measuredTop = inkFrom(px, 0, 1, 0, 0.09) ? '#ffffff' : '#0c0a10';
-  measuredList = inkFrom(px, 0.88, 1, 0.13, 0.82) ? '#ffffff' : '#0c0a10';
+  measured = !inkFrom(px, 0, 0.6, thin() ? 0.7 : 0.66, 0.97);
+  measuredTop = !inkFrom(px, 0, 1, 0, 0.09);
+  measuredList = !inkFrom(px, 0.88, 1, 0.13, 0.82);
   setInk();
 }
 
 /* ---------- Stopping ---------- */
 
 let rested = false, ended = false, restT = 0, keepT = 0, touched = false;
-const clock = $('#clock');
+/** A clock for every screen the film can show, each laid out once and then only faded in and out. */
+type Face = 'full' | 'stand' | 'hand' | 'phone' | 'desktop';
+const FACES: Face[] = ['full', 'stand', 'hand', 'phone', 'desktop'];
+const clocks = Object.fromEntries(FACES.map((f) => {
+  const el = document.createElement('div');
+  el.className = `clock${f === 'phone' || f === 'desktop' ? ' alone' : ''}`;
+  el.append(document.createElement('span'), document.createElement('b'));
+  $('#clocks').append(el);
+  return [f, el];
+})) as unknown as Record<Face, HTMLElement>;
+const clockIn = (b: Box) => { const tall = b.w < b.h; return { top: tall ? 0.085 : 0.12, size: tall ? b.w * 0.27 : Math.min(b.h * 0.17, b.w * 0.12), half: tall ? 0.36 : 0.16 }; };
+function setClocks() {
+  const boxes: Record<Face, Box> = { full: full(), stand: stand(), hand: hand(), phone: soloBox(false), desktop: soloBox(true) };
+  for (const f of FACES) { const b = boxes[f], c = clockIn(b); Object.assign(clocks[f].style, { left: `${b.x + b.w / 2}px`, top: `${b.y + b.h * c.top}px`, fontSize: `${c.size}px` }); }
+}
+/** The page is written to once a minute, on the minute. */
 function tellTime() {
   const d = new Date();
-  $('#time').textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, '');
-  $('#date').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, ''), date = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+  put('time', time, () => FACES.forEach((f) => (clocks[f].lastElementChild!.textContent = time)));
+  put('date', date, () => FACES.forEach((f) => (clocks[f].firstElementChild!.textContent = date)));
+  setTimeout(tellTime, 60_050 - (Date.now() % 60_000));
 }
-async function placeClock(s: Shot) {
-  const { box: b } = s, tall = b.w < b.h;
-  const top = tall ? 0.085 : 0.12, size = tall ? b.w * 0.27 : Math.min(b.h * 0.17, b.w * 0.12);
-  tellTime();
+let face: Face | null = null;
+function showClock(f: Face | null) {
+  if (f === face) return;
+  if (face) clocks[face].classList.remove('on');
+  if (f) clocks[f].classList.add('on');
+  face = f;
+}
+/** Choose the clock's ink from the picture behind it, before it is shown. */
+async function readClock(f: Face, s: Shot) {
+  const b = s.box, c = clockIn(b);
   const px = await engine.sample(lookOf(s.doc, b.w / b.h), s.phase, b.w, b.h, [0.2, 0.2, 0]);
-  const half = tall ? 0.36 : 0.16, white = inkFrom(px, 0.5 - half, 0.5 + half, top, top + (size * 1.2) / b.h);
-  clock.style.cssText = `left:${b.x + b.w / 2}px;top:${b.y + b.h * top}px;font-size:${size}px;--cink:${white ? '#fff' : '#100e0a'};--chalo:${white ? 'rgb(0 0 0 / .28)' : 'rgb(255 255 255 / .35)'}`;
+  const dark = !inkFrom(px, 0.5 - c.half, 0.5 + c.half, c.top, c.top + (c.size * 1.2) / b.h);
+  put(`clock${f}`, dark, () => clocks[f].classList.toggle('dark', dark));
 }
+const faceOf = (s: Shot): Face => (s.box.w > W * 0.99 ? 'full' : u < AT.dunes ? 'stand' : 'hand');
 function move() {
   clearTimeout(restT); clearTimeout(keepT);
   restT = keepT = 0;
   if (!rested) return;
   rested = false;
-  body.classList.remove('rest');
+  showClock(null); toggle('#take', 'on', false);
 }
 /** The film has come to a stop. The frame on screen becomes a wallpaper, and after a moment it is remembered. */
 async function rest() {
@@ -268,9 +312,11 @@ async function rest() {
   const s = now;
   if (!s.settled) return;
   rested = true;
-  await placeClock(s.main);
+  const f = faceOf(s.main);
+  await readClock(f, s.main);
   if (!rested) return;
-  body.classList.add('rest');
+  showClock(f); toggle('#take', 'on', true);
+  $('#now').setAttribute('aria-label', `${defOf(s.main.doc.art).name} at ${secondsOf(s.main)} seconds`);
   sound.shutter();
   void readInk();
   if (!reduced) gsap.fromTo(flash, { v: 0.3 }, { v: 0, duration: 0.5, ease: 'power3.out', onUpdate: poke });
@@ -291,32 +337,34 @@ async function keep(s: Shot): Promise<void> {
   const picture = document.createElement('canvas');
   picture.width = w; picture.height = h;
   picture.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(px as Uint8Array<ArrayBuffer>), w, h), 0, 0);
-  frames.push({ doc, phase, wide, picture });
-  if (frames.length > MOST) frames.shift();
-  hang();
+  const f = { doc, phase, wide, picture };
+  frames.push(f);
+  if (frames.length > MOST) { frames.shift(); $('#wall').firstElementChild!.remove(); }
+  hang(f);
 }
 const WORDS = ['', 'once', 'twice', 'three times', 'four times', 'five times', 'six times', 'seven times', 'eight times', 'nine times', 'ten times', 'eleven times', 'twelve times'];
-function hang() {
+const tally = reel($('#count'), ['', ...Array.from({ length: MOST }, (_, i) => `${i + 1} ${i ? 'frames' : 'frame'}`)]);
+const mini = $<HTMLCanvasElement>('#mini'), miniPen = mini.getContext('2d')!;
+/** One print is added to the last page, far below the screen and only while the film stands still. */
+function hang(f?: Frame) {
   const n = frames.length;
   $('#tally').textContent = n ? `You stopped ${WORDS[n]}` : 'You never stopped';
   $('#told').textContent = n ? 'Every place you paused was kept. Pick one to change its colours, nudge the moment or save it.' : 'So there is nothing here yet. Scroll back up and rest on anything you like the look of.';
-  $('#yours').hidden = !n;
-  $('#count').textContent = `${n} ${n === 1 ? 'frame' : 'frames'}`;
-  if (n) {
-    const f = frames[n - 1], c = document.createElement('canvas');
-    c.width = f.picture.width; c.height = f.picture.height; c.getContext('2d')!.drawImage(f.picture, 0, 0);
-    $('#mini').replaceChildren(c);
-  }
-  $('#wall').replaceChildren(...frames.map((f) => {
-    const b = document.createElement('button'), d = document.createElement('div'), s = document.createElement('span'), name = defOf(f.doc.art).name;
-    b.type = 'button'; b.className = `print ${f.wide ? 'wide' : 'tall'}`;
-    const sec = `${(f.phase * defOf(f.doc.art).loop).toFixed(1)} s`;
-    b.setAttribute('aria-label', `Open ${name} at ${sec}`);
-    d.append(f.picture); s.append(name, Object.assign(document.createElement('i'), { textContent: sec }));
-    b.append(d, s);
-    b.addEventListener('click', () => open(f.doc, f.phase, f.wide, b));
-    return b;
-  }));
+  if (!f) return;
+  const yours = $('#yours');
+  tally(n); toggle('#yours', 'some', true); reach();
+  yours.setAttribute('aria-label', `Your ${n} ${n === 1 ? 'frame' : 'frames'}`);
+  const p = f.picture, k = Math.max(mini.width / p.width, mini.height / p.height);
+  miniPen.drawImage(p, (mini.width - p.width * k) / 2, (mini.height - p.height * k) / 2, p.width * k, p.height * k);
+  if (!reduced) mini.animate([{ transform: 'scale(2.4)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 700, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+
+  const b = document.createElement('button'), d = document.createElement('div'), s = document.createElement('span'), name = defOf(f.doc.art).name, sec = `${secondsOf(f)} s`;
+  b.type = 'button'; b.className = `print ${f.wide ? 'wide' : 'tall'}`;
+  b.setAttribute('aria-label', `Open ${name} at ${sec}`);
+  d.append(p); s.append(name, Object.assign(document.createElement('i'), { textContent: sec }));
+  b.append(d, s);
+  b.addEventListener('click', () => open(f.doc, f.phase, f.wide, b));
+  $('#wall').append(b);
 }
 
 /* ---------- One frame, on its own ---------- */
@@ -327,26 +375,43 @@ const sizesFor = (wide: boolean) => {
   // The screen in front of the visitor comes first, when it is the kind being saved.
   return wide === sw > sh && sw * sh > 6e5 ? [{ name: 'This screen', w: sw, h: sh }, ...list.filter((s) => s.w !== sw || s.h !== sh)] : list;
 };
-let sizes = sizesFor(false), back: HTMLElement | null = null, job: AbortController | null = null;
+const SIZES = { phone: sizesFor(false), desktop: sizesFor(true) };
+const pick = { phone: $<HTMLSelectElement>('[data-for=phone]'), desktop: $<HTMLSelectElement>('[data-for=desktop]') };
+for (const k of ['phone', 'desktop'] as const) pick[k].innerHTML = SIZES[k].map((s, i) => `<option value="${i}">${s.name}, ${s.w} × ${s.h}</option>`).join('');
+const kind = () => (solo.wide ? 'desktop' : 'phone');
+let back: HTMLElement | null = null, job: AbortController | null = null;
+const soloName = reel($('#s-name'), NAMES), soloWhen = counter($('#s-when')), saving = reel($('#s-save'), ['Save wallpaper', 'Cancel', 'Saved to your downloads']);
+const slider = $('#s-time'), thumb = $('#s-time i'), done = $('#done');
+const swatches = [...document.querySelectorAll<HTMLElement>('#moods button')], shapes = [...document.querySelectorAll<HTMLElement>('#shape button')];
+/** The moment changes many times a second, so it touches only the thumb and the digits. */
+function dressTime() {
+  const t = tenths({ doc: solo.doc!, phase: solo.phase });
+  thumb.style.transform = `translateX(${(wrap1(solo.phase) * 100).toFixed(2)}%)`;
+  soloWhen(t);
+  poke();
+}
 function dress() {
   const d = solo.doc!, def = defOf(d.art);
   solo.field = d.palette[3];
-  $('#s-name').textContent = def.name;
-  const v = wrap1(solo.phase), t = $<HTMLInputElement>('#s-time'), sec = (v * def.loop).toFixed(1);
-  t.value = String(v); t.setAttribute('aria-valuetext', `${sec} of ${def.loop} seconds`);
-  $('#s-when').textContent = `${sec} s`;
-  document.querySelectorAll('#moods button').forEach((b, i) => b.setAttribute('aria-pressed', String(def.presets[i].palette.join() === d.palette.join())));
-  document.querySelectorAll<HTMLElement>('#shape button').forEach((b) => b.setAttribute('aria-pressed', String(!!b.dataset.wide === solo.wide)));
-  body.style.setProperty('--field', solo.field);
-  setInk(); poke();
-}
-function listSizes() {
-  sizes = sizesFor(solo.wide);
-  $('#s-size').innerHTML = sizes.map((s, i) => `<option value="${i}">${s.name}, ${s.w} × ${s.h}</option>`).join('');
+  soloName(rowOf(d.art));
+  swatches.forEach((b, i) => b.setAttribute('aria-pressed', String(def.presets[i].palette.join() === d.palette.join())));
+  shapes.forEach((b) => b.setAttribute('aria-pressed', String(!!b.dataset.wide === solo.wide)));
+  for (const k of ['phone', 'desktop'] as const) pick[k].classList.toggle('on', k === kind());
+  dressTime(); setInk(); reach();
 }
 let soloT = 0;
 /** The clock stands on the picture whenever the picture is still. */
-function soloClock() { body.classList.remove('rest'); clearTimeout(soloT); soloT = window.setTimeout(async () => { if (!solo.on || !solo.doc) return; await placeClock({ doc: solo.doc, phase: solo.phase, box: solo.box }); if (solo.on) body.classList.add('rest'); }, 260); }
+function soloClock() {
+  showClock(null); clearTimeout(soloT);
+  soloT = window.setTimeout(async () => {
+    if (!solo.on || !solo.doc) return;
+    const sec = secondsOf({ doc: solo.doc, phase: solo.phase });
+    slider.setAttribute('aria-valuenow', sec); slider.setAttribute('aria-valuetext', `${sec} of ${defOf(solo.doc.art).loop} seconds`);
+    const f = kind();
+    await readClock(f, { doc: solo.doc, phase: solo.phase, box: solo.box });
+    if (solo.on && f === kind()) showClock(f);
+  }, 260);
+}
 function frameSolo(first = false) {
   if (!first) solo.from = mixBox(solo.from, solo.box, solo.t);
   solo.box = soloBox(solo.wide); solo.t = 0;
@@ -359,61 +424,78 @@ function open(doc: Doc, phase: number, wide: boolean, by: HTMLElement) {
   const r = by.classList.contains('print') ? by.firstElementChild!.getBoundingClientRect() : null;
   solo.from = r ? { x: r.x, y: r.y, w: r.width, h: r.height, r: 20 } : { ...now.main.box };
   solo.on = true;
-  body.classList.add('solo'); $('#solo').hidden = false;
-  $('#moods').innerHTML = defOf(doc.art).presets.map((p) => `<button type="button" aria-label="${p.name}" title="${p.name}" style="background:linear-gradient(90deg,${p.palette.map((c, i) => `${c} ${i * 20}% ${i * 20 + 20}%`).join()})"></button>`).join('');
-  $('#said').textContent = '';
-  listSizes(); dress(); frameSolo(true);
+  const def = defOf(doc.art);
+  swatches.forEach((b, i) => { const p = def.presets[i]; b.setAttribute('aria-label', p.name); b.title = p.name; b.style.background = `linear-gradient(90deg,${p.palette.map((c, k) => `${c} ${k * 20}% ${k * 20 + 20}%`).join()})`; });
+  slider.setAttribute('aria-valuemax', String(def.loop));
+  saving(0);
+  dress(); frameSolo(true);
+  body.classList.add('solo');
   $('#close').focus({ preventScroll: true });
+  reach();
 }
 function close() {
   if (!solo.on) return;
   job?.abort();
   gsap.killTweensOf(solo); clearTimeout(soloT);
-  solo.on = false; $('#solo').hidden = true;
-  body.classList.remove('solo', 'rest'); rested = false;
+  solo.on = false;
+  body.classList.remove('solo');
+  showClock(null); rested = false; toggle('#take', 'on', false);
+  if (said.textContent) said.textContent = '';
   setInk(); poke();
   back?.focus({ preventScroll: true });
+  reach();
   arm();
 }
+const said = $('#said');
 $('#close').addEventListener('click', close);
 $('#moods').addEventListener('click', (e) => {
-  const i = [...$('#moods').children].indexOf((e.target as Element).closest('button')!);
+  const i = swatches.indexOf((e.target as Element).closest('button')!);
   if (i < 0 || job) return;
   solo.doc!.palette = [...defOf(solo.doc!.art).presets[i].palette]; sound.lock(); dress(); soloClock();
 });
 $('#shape').addEventListener('click', (e) => {
   const b = (e.target as Element).closest('button');
   if (!b || job || !!b.dataset.wide === solo.wide) return;
-  solo.wide = !!b.dataset.wide; body.classList.remove('rest'); listSizes(); dress(); frameSolo();
+  solo.wide = !!b.dataset.wide; showClock(null); dress(); frameSolo();
 });
-const scrub = (p: number) => { if (job) return; solo.phase = p; sound.tick(); dress(); soloClock(); };
-$('#s-time').addEventListener('input', (e) => scrub(+(e.target as HTMLInputElement).value));
+const scrub = (p: number) => { if (job) return; solo.phase = p; sound.tick(); dressTime(); soloClock(); };
 const grab = $('#grab');
-let hand: { x: number; p: number } | null = null;
-grab.addEventListener('pointerdown', (e) => { hand = { x: e.clientX, p: solo.phase }; grab.setPointerCapture(e.pointerId); });
-grab.addEventListener('pointermove', (e) => { if (hand) scrub(hand.p + ((e.clientX - hand.x) / W) * 0.6); });
-for (const t of ['pointerup', 'pointercancel']) grab.addEventListener(t, () => (hand = null));
+let pull: { x: number; p: number; w: number } | null = null;
+// Dragging the picture is gentle; dragging the ruler goes exactly where the finger is.
+grab.addEventListener('pointerdown', (e) => { pull = { x: e.clientX, p: solo.phase, w: W / 0.6 }; grab.setPointerCapture(e.pointerId); });
+slider.addEventListener('pointerdown', (e) => { const r = slider.getBoundingClientRect(); pull = { x: e.clientX, p: clamp((e.clientX - r.x) / r.width, 0, 0.9999), w: r.width }; slider.setPointerCapture(e.pointerId); scrub(pull.p); });
+for (const el of [grab, slider]) {
+  el.addEventListener('pointermove', (e) => { if (!pull) return; const p = pull.p + (e.clientX - pull.x) / pull.w; scrub(el === slider ? clamp(p, 0, 0.9999) : p); });
+  for (const t of ['pointerup', 'pointercancel']) el.addEventListener(t, () => (pull = null));
+}
+slider.addEventListener('keydown', (e) => {
+  const loop = defOf(solo.doc!.art).loop, by = { ArrowRight: 0.1, ArrowUp: 0.1, ArrowLeft: -0.1, ArrowDown: -0.1, PageUp: 1, PageDown: -1 }[e.key];
+  if (by === undefined && e.key !== 'Home' && e.key !== 'End') return;
+  e.preventDefault();
+  scrub(by === undefined ? (e.key === 'Home' ? 0 : 0.9999) : solo.phase + by / loop);
+});
 $('#solo').addEventListener('wheel', (e) => { e.preventDefault(); scrub(solo.phase + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * 0.00025); }, { passive: false });
 
 $('#save').addEventListener('click', async () => {
   if (job) { job.abort(); return; }
-  const { w, h } = sizes[+$<HTMLSelectElement>('#s-size').value], d = solo.doc!, btn = $('#save'), label = $('#s-save');
+  const { w, h } = SIZES[kind()][+pick[kind()].value], d = solo.doc!, btn = $('#save');
   job = new AbortController(); held = true;
-  const say = (s: string) => ($('#said').textContent = s);
-  say('');
+  const say = (s: string) => { if (said.textContent !== s) said.textContent = s; };
+  let ok = false;
+  say(''); saving(1); btn.setAttribute('aria-label', 'Cancel saving');
   try {
-    const file = await exportStill(engine, lookOf(d, w / h), solo.phase, w, h, 'image/png', [0.2, 0.2, 0], (k) => { btn.style.setProperty('--done', String(k)); label.textContent = `Cancel, ${Math.round(k * 100)}%`; }, job.signal);
-    const ok = await handOver(file, `Wallshader-${defOf(d.art).name}-${(wrap1(solo.phase) * defOf(d.art).loop).toFixed(1)}s-${w}x${h}.png`);
-    say(ok ? 'Saved. Set it from your photos or downloads.' : '');
+    const file = await exportStill(engine, lookOf(d, w / h), solo.phase, w, h, 'image/png', [0.2, 0.2, 0], (k) => { done.style.transform = `scaleX(${k.toFixed(3)})`; }, job.signal);
+    ok = await handOver(file, `Wallshader-${defOf(d.art).name}-${secondsOf({ doc: d, phase: solo.phase })}s-${w}x${h}.png`);
     if (ok) { sound.shutter(); if (!reduced) gsap.fromTo(flash, { v: 0.5 }, { v: 0, duration: 0.7, ease: 'power3.out', onUpdate: poke }); }
   } catch (e) {
     say((e as Error).name === 'Error' && (e as Error).message !== 'Cancelled' ? (e as Error).message : '');
-  } finally { job = null; held = false; btn.style.setProperty('--done', '0'); label.textContent = 'Save wallpaper'; poke(); }
+  } finally { job = null; held = false; done.style.transform = 'scaleX(.001)'; saving(ok ? 2 : 0); btn.setAttribute('aria-label', ok ? 'Saved. Save again' : 'Save wallpaper'); if (ok) setTimeout(() => { if (!job) saving(0); }, 3200); poke(); }
 });
 
 /* ---------- Running ---------- */
 
-let lvh = 1, started = false;
+/** `y` is read once, when the browser reports a scroll. Asking for it every frame could force a layout. */
+let lvh = 1, started = false, y = 0;
 function measure() {
   const w = root.clientWidth, probe = $('#art').getBoundingClientRect().height;
   // A phone's address bar comes and goes while scrolling. That is not a new screen.
@@ -423,18 +505,20 @@ function measure() {
   engine.size(W, H, dpr());
   $('#track').style.height = `${(LAST + 1) * lvh}px`;
   body.classList.toggle('thin', thin());
+  deskH = $('#desk').offsetHeight;
+  setClocks();
   if (started) scrollTo(0, keepU * lvh);
-  seen.clear();
   if (solo.on) { solo.from = solo.box = soloBox(solo.wide); soloClock(); }
   poke();
 }
 const arm = () => { if (!restT && !rested && !solo.on) restT = window.setTimeout(() => { restT = 0; void rest(); }, 170); };
 function read() {
-  goal = clamp(scrollY / lvh, 0, LAST - 0.001);
-  const over = scrollY / lvh > LAST + 0.45;
+  y = scrollY / lvh;
+  goal = clamp(y, 0, LAST - 0.001);
+  const over = y > LAST + 0.45;
   if (over !== ended) { ended = over; body.classList.toggle('ended', ended); if (ended) move(); setInk(); }
   // The header would only cross the prints further down.
-  body.classList.toggle('deep', scrollY / lvh > LAST + 1.08);
+  put('deep', y > LAST + 1.08, (on) => body.classList.toggle('deep', on));
 }
 addEventListener('scroll', () => { if (solo.on) return; touched = true; peek = null; read(); }, { passive: true });
 addEventListener('resize', measure);
@@ -447,18 +531,21 @@ go('#yours', () => $('#end').scrollIntoView({ behavior: 'instant' as ScrollBehav
 $('#take').addEventListener('click', (e) => { const m = now.main; open(m.doc, m.phase, m.box.w > m.box.h, e.currentTarget as HTMLElement); });
 $('#sound').addEventListener('click', (e) => { const on = sound.toggle(), b = e.currentTarget as HTMLElement; b.textContent = on ? 'Turn sound off' : 'Turn sound on'; b.setAttribute('aria-pressed', String(on)); });
 
-// Pointing at a name brings it to life; leaving returns to the frame that was there.
+// Pointing at a name brings it to life; leaving returns to the frame that was there. The list always takes the pointer, even
+// unseen, because switching that off and on would paint all of it again.
 for (const [i, r] of rows.entries()) {
-  const look = () => { if (peek === r.dataset.id) return; peek = r.dataset.id!; peekT = 0; move(); poke(); };
+  const look = () => { if (peek === r.dataset.id || !body.classList.contains('index')) return; peek = r.dataset.id!; peekT = 0; move(); poke(); };
   if (!coarse) r.addEventListener('pointerenter', look);
-  r.addEventListener('click', () => { const t = peekT; peek = null; jump(AT.twenty + AT.each * (i + 0.1 + Math.min(0.8, (t % 0.6)))); });
+  r.addEventListener('click', () => { if (!body.classList.contains('index')) return; const t = peekT; peek = null; jump(AT.twenty + AT.each * (i + 0.1 + Math.min(0.8, (t % 0.6)))); });
 }
 $('#list').addEventListener('pointerleave', () => { if (peek) { peek = null; poke(); } });
 
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') return close();
+  // The film underneath stays where it was.
+  if (solo.on && ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' '].includes(e.key) && !(e.target as Element).closest('#desk, #close')) e.preventDefault();
   if (!solo.on || e.key !== 'Tab') return;
-  const f = [...document.querySelectorAll<HTMLElement>('#solo :is(button, input, select)')], first = f[0], last = f[f.length - 1];
+  const f = [...document.querySelectorAll<HTMLElement>('#solo :is(button, select, [role=slider])')].filter((el) => el.tabIndex >= 0), first = f[0], last = f[f.length - 1];
   if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
 
@@ -479,7 +566,7 @@ function tick(t: number) {
     if (!touched && !reduced) { drift += dt / 14; poke(); }
     if (peek && !reduced) { peekT += dt / defOf(peek).loop; poke(); }
     // Nothing is drawn behind the closing page.
-    if (scrollY > (LAST + 1.02) * lvh) return;
+    if (y > LAST + 1.02) return;
   }
   if (dirty <= 0) return;
   dirty--;
@@ -506,14 +593,18 @@ async function warm() {
 
 async function boot() {
   history.scrollRestoration = 'manual';
+  reach();
   try { await engine.init(new URLSearchParams(location.search).has('gl')); } catch (e) {
     console.error(e);
     body.innerHTML = '<p class="stop">This browser cannot draw Wallshader. It needs WebGPU or WebGL 2, so try a current version of Chrome, Edge, Safari or Firefox.</p>';
     return;
   }
   film = new Cut(engine);
+  // Lettering is measured once, in its own typeface, so nothing shifts when the font arrives.
+  await Promise.race([document.fonts.load('560 20px "Mona Sans Variable"', 'Wallshader'), new Promise((r) => setTimeout(r, 2000))]).catch(() => {});
+  tellTime();
   measure(); started = true; read(); u = goal;
-  hang(); tellTime(); setInterval(tellTime, 5000);
+  hang();
   now = scene(u); words(now); setInk();
   paint(false);
   requestAnimationFrame((t) => { then = t; body.classList.remove('boot'); requestAnimationFrame(tick); void warm(); });

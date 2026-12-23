@@ -26,7 +26,35 @@ interpretation, not theirs.
 - About 170 ms after the last movement the frame holds, its clock appears, and the ink is measured from the picture.
   Resting a little longer keeps the frame, up to twelve. The last page is made of those frames.
 - A kept frame opens alone, where its colours, moment, screen and size can change before saving a PNG.
-- Headline letters widen with scroll speed. With reduced motion they do not, and nothing drifts or flashes.
+- Headline letters smear sideways with scroll speed. With reduced motion they do not, and nothing drifts or flashes.
+
+## No reflows, no repaints
+
+Scrolling, stopping, pointing and scrubbing never lay out or repaint the page. Everything that moves is a composited layer that
+only changes `transform`, `opacity` or `filter`. Rules to keep when adding to it:
+
+- **Text that changes is a strip that slides** (`src/alt/reel.ts`). Every value is written once, behind a one-line window.
+- **Ink turns black with `filter: invert(1)`** (`.dark`), not `color`. Shadows on hover are a second box that fades in.
+- **Letters smear with `scaleX`.** Changing `font-stretch` laid out every headline on every frame.
+- **One clock per place it can stand**, five in all, faded in and out rather than moved.
+- **`inert` and `pointer-events` repaint everything inside them** when they switch. `reach()` uses `tabindex` and `aria-hidden`
+  instead, the list of twenty ignores the pointer in script, and a closed frame waits under the film with `z-index`.
+- **Rest at `scaleX(.001)`, not `scaleX(0)`**, which Chrome throws away and paints again.
+
+Chrome timeline traces of the same scripted visit, before and after (13 parts on desktop, 10 on phone):
+
+| | Reflows | Repaints | Layout shifts | Style, layout and paint time |
+|---|---|---|---|---|
+| Desktop, 1280 × 720 | 536 → 2 | 1,270 → 31 | 44 → 0 | 1,821 → 291 ms |
+| Phone, 390 × 844 | 465 → 2 | 961 → 30 | 13 → 0 | 1,178 → 272 ms |
+
+The times come from a slow software renderer, so only their ratio means anything. What is left, on purpose:
+
+- One small layout when a frame is kept, while the film stands still, because a print is added to the last page.
+- One when the clock's minute changes.
+- Chrome repainting the empty page behind the film about once a screen of scrolling, as it does on any long page.
+- The colour swatches when a frame is opened, the thumbnail when one is kept, and focus rings.
+- Loading, resizing and turning the sound on, which are not animated.
 
 ## What it leaves out
 
