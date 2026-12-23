@@ -11,6 +11,7 @@ npm run build    # static site in dist/
 ```
 
 - `?gl` forces WebGL 2.
+- `/alt` is an alternate, scroll-led version: see `../docs/wallshader-alt.md`.
 - `/lab` is an unlisted bench for rendering any piece at any size and checking tiles and loops.
 - `WALLSHADER_BASE=/path/` builds for a sub-folder. `WALLSHADER_RELATIVE=1` builds for any folder.
 
